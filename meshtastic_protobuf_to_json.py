@@ -95,6 +95,23 @@ class MeshtasticConverter:
         logger.error(f"Could not decode PSK: {psk_str}")
         return None
     
+    def channel_key(self):
+        """The AES key for the PSK, expanding a one-byte PSK index the way the firmware does."""
+        if len(self.psk) == 1:
+            key = bytearray([0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59,
+                             0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01])
+            if self.psk[0] > 1:
+                key[-1] = (key[-1] + self.psk[0] - 1) & 0xFF
+            return bytes(key)
+        return self.psk
+
+    def channel_hash(self, channel_name):
+        """The firmware's Channels::generateHash: XOR of the channel name bytes, XORed with the XOR of the key bytes."""
+        h = 0
+        for b in channel_name.encode('utf-8') + self.channel_key():
+            h ^= b
+        return h
+
     def decrypt_packet(self, packet):
         if not self.psk or len(self.psk) == 0:
             return False
@@ -104,15 +121,7 @@ class MeshtasticConverter:
         
         try:
 
-            if len(self.psk) == 1:
-
-                key = bytearray([0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59,
-                                0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01])
-                if self.psk[0] > 1:
-                    key[-1] += (self.psk[0] - 1)
-                key = bytes(key)
-            else:
-                key = self.psk
+            key = self.channel_key()
             
 
             packet_id = packet.id
@@ -143,14 +152,7 @@ class MeshtasticConverter:
         
         try:
 
-            if len(self.psk) == 1:
-                key = bytearray([0xd4, 0xf1, 0xbb, 0x3a, 0x20, 0x29, 0x07, 0x59,
-                                0xf0, 0xbc, 0xff, 0xab, 0xcf, 0x4e, 0x69, 0x01])
-                if self.psk[0] > 1:
-                    key[-1] += (self.psk[0] - 1)
-                key = bytes(key)
-            else:
-                key = self.psk
+            key = self.channel_key()
             
 
             plaintext = packet.decoded.SerializeToString()
@@ -229,7 +231,12 @@ class MeshtasticConverter:
             # A packet ID of 0 is never relayed, so pick one when the JSON gives none
             packet.id = json_data.get('id') or secrets.randbits(32) or 1
             
-            if 'channel' in json_data:
+            # The firmware picks the key for an encrypted packet by channel hash; a decoded packet
+            # goes on the channel named by channel_id, whatever its channel field says.
+            channel_id = json_data.get('channel_id', channel_name)
+            if self.psk:
+                packet.channel = self.channel_hash(channel_id)
+            elif 'channel' in json_data:
                 packet.channel = json_data['channel']
 
             # Firmware used camelCase "hopLimit"; accept both spellings.
@@ -271,7 +278,7 @@ class MeshtasticConverter:
 
             envelope = mqtt_pb2.ServiceEnvelope()
             envelope.packet.CopyFrom(packet)
-            envelope.channel_id = json_data.get('channel_id', channel_name)
+            envelope.channel_id = channel_id
             # The firmware drops an envelope with no gateway_id, or with its own node ID as gateway_id
             envelope.gateway_id = json_data.get('gateway_id') or DEFAULT_GATEWAY_ID
             

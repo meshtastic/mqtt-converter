@@ -96,7 +96,8 @@ Envelope fields:
 | `type` | yes | `sendtext` or `sendposition` |
 | `payload` | yes | String (text) or object (position) |
 | `to` | no | Recipient node ID; omit for broadcast (`0xFFFFFFFF`) |
-| `channel` | no | Channel index |
+| `channel` | no | Not needed: the gateway uses the channel named by `channel_id`. With `--psk`, the converter replaces it with that channel's hash, which the firmware needs to pick the key |
+| `channel_id` | no | Channel name; defaults to `CHANNEL` from the topic |
 | `hopLimit` | no | Hop limit (`hop_limit` also accepted) |
 | `id` | no | Packet ID; a random one is used if omitted |
 | `gateway_id` | no | Defaults to `!mqttconv`. Must not be the receiving gateway's own node ID |
